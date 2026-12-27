@@ -238,6 +238,11 @@ GitHub Actions runs all of these on Ubuntu and Windows with Python 3.10 and
 3.13. The desktop tests open real windows; on Linux without a display, run
 them under `xvfb-run`.
 
+Two scripts in `benchmarks/` time the common paths without touching the
+network: `python benchmarks/workload.py` for the work behind lookups and
+reports, and `python benchmarks/startup.py` for whole commands from process
+start to exit. Give `startup.py` `--src` twice to compare two source trees.
+
 The sample reports in `examples/reports` are generated from the demo data
 with a fixed date. After changing how reports look, regenerate them with
 `python examples/sample_reports.py`; a test checks they are up to date.

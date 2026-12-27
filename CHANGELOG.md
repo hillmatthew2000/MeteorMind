@@ -53,8 +53,18 @@ over automatically.
   such as "McAllen" was changed.
 - The desktop app swallowed errors from failed requests.
 
+### Performance
+
+- Commands start nearly twice as fast: the HTTP library is loaded only
+  when a request is actually sent, so demo mode, favorites, history,
+  settings and cached lookups never load it.
+- Comparing many places writes the history and the response cache once
+  instead of once per place, and data files are encoded with the fast
+  JSON encoder. Comparison reports are about three times faster, and
+  about ten times faster with a long history. The files are unchanged.
+
 ### Development
 
 - Installable `src/` package, ruff for linting and formatting, strict
-  mypy, over 300 tests that never touch the network, and CI on Ubuntu
-  and Windows.
+  mypy, over 300 tests that never touch the network, CI on Ubuntu
+  and Windows, and offline benchmarks in `benchmarks/`.
