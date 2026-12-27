@@ -4,6 +4,7 @@ from typing import Any
 import pytest
 import requests
 
+from meteormind import api
 from meteormind.api import (
     APIError,
     AuthenticationError,
@@ -17,6 +18,7 @@ from meteormind.api import (
     describe_error,
     parse_forecast,
 )
+from meteormind.cache import ResponseCache
 from meteormind.config import ConfigManager
 from meteormind.models import Location
 
@@ -41,6 +43,35 @@ class TestConstruction:
         config = ConfigManager(config_dir=tmp_path / "cfg", legacy_dirs=[])
         config.save_api_key(API_KEY)
         assert WeatherAPIHandler(config=config).api_key == API_KEY
+
+    def test_session_is_created_on_the_first_uncached_request(
+        self, transport: FakeTransport, monkeypatch: pytest.MonkeyPatch
+    ):
+        sessions: list[requests.Session] = []
+
+        def fake_build_session() -> requests.Session:
+            session = requests.Session()
+            session.mount("https://", transport)
+            sessions.append(session)
+            return session
+
+        monkeypatch.setattr(api, "build_session", fake_build_session)
+        location = Location("London", "GB", 51.5, -0.12)
+        warm = WeatherAPIHandler(API_KEY, cache=ResponseCache())
+        warm.get_current_weather(location)
+        assert len(sessions) == 1
+
+        # A cache hit sends nothing, so it needs no session.
+        cached = WeatherAPIHandler(API_KEY, cache=warm.cache)
+        cached.get_current_weather(location)
+        assert len(sessions) == 1
+
+        # Later requests reuse the session and its connection pool.
+        cached.get_forecast(location)
+        cached.search_locations("Paris")
+        assert len(sessions) == 2
+        assert cached.session is sessions[1]
+        assert len(transport.requests) == 3
 
     def test_default_session_retries_transient_failures_but_not_rate_limits(self):
         adapter = build_session(retries=3).get_adapter("https://api.openweathermap.org")

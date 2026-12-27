@@ -6,6 +6,10 @@ so repeated lookups within the cache lifetime do not spend API calls.
 
 Every failure is raised as an :class:`APIError` subclass whose message and
 ``suggestions`` are written for end users.
+
+``requests`` is imported only when a request is actually sent: it takes
+longer to import than the rest of the application, and most commands (the
+demo provider, favorites, history, settings, cached lookups) never need it.
 """
 
 from __future__ import annotations
@@ -13,16 +17,15 @@ from __future__ import annotations
 import logging
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlencode
-
-import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
 from .cache import ResponseCache
 from .config import ConfigManager
 from .models import ForecastData, Location, WeatherData
+
+if TYPE_CHECKING:
+    import requests
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +107,10 @@ def build_session(retries: int = 2, backoff_factor: float = 0.5) -> requests.Ses
     Rate-limit responses (429) are not retried: the limit is per minute, so an
     immediate retry would only fail again.
     """
+    import requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.util.retry import Retry
+
     retry = Retry(
         total=retries,
         connect=retries,
@@ -245,9 +252,16 @@ class WeatherAPIHandler:
         if not key:
             raise MissingAPIKeyError("No OpenWeatherMap API key is configured.")
         self.api_key = key.strip()
-        self.session = session or build_session()
+        self._session = session
         self.cache = cache if cache is not None else ResponseCache()
         self.timeout = timeout
+
+    @property
+    def session(self) -> requests.Session:
+        """The HTTP session, created with the first request that is not cached."""
+        if self._session is None:
+            self._session = build_session()
+        return self._session
 
     def _get(self, url: str, params: dict[str, Any], *, use_cache: bool = True) -> Any:
         cache_key = f"{url}?{urlencode(sorted(params.items()))}"
@@ -256,6 +270,8 @@ class WeatherAPIHandler:
             if cached is not None:
                 logger.debug("cache hit: %s", cache_key)
                 return cached
+
+        import requests
 
         try:
             response = self.session.get(
