@@ -71,7 +71,7 @@ known-first-party = ["meteormind"]
 [tool.mypy]
 strict = true
 python_version = "3.10"
-files = ["src", "tests", "examples"]
+files = ["src", "tests", "examples", "benchmarks"]
 
 [[tool.mypy.overrides]]
 # Test functions take fixtures and need no annotations; their bodies are still checked.
