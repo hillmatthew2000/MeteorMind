@@ -38,6 +38,41 @@ class TestResponseCache:
         ResponseCache(path, ttl_seconds=60, clock=clock).set("k", [1, 2])
         assert ResponseCache(path, ttl_seconds=60, clock=clock).get("k") == [1, 2]
 
+    def test_batch_writes_the_file_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "cache.json"
+        cache = ResponseCache(path, ttl_seconds=60)
+        writes: list[int] = []
+        save = cache._save
+
+        def counting_save() -> None:
+            writes.append(len(cache._entries))
+            save()
+
+        monkeypatch.setattr(cache, "_save", counting_save)
+        with cache.batch():
+            with cache.batch():  # nested batches write with the outermost
+                cache.set("a", 1)
+            cache.set("b", [2])
+            assert writes == [] and not path.exists()
+            assert cache.get("a") == 1  # readable before it is written
+        assert writes == [2]
+        assert ResponseCache(path, ttl_seconds=60).get("b") == [2]
+        with cache.batch():
+            pass
+        assert writes == [2]
+        cache.set("c", 3)
+        assert writes == [2, 3]
+
+    def test_batch_is_written_when_interrupted(self, tmp_path: Path) -> None:
+        path = tmp_path / "cache.json"
+        cache = ResponseCache(path)
+        with pytest.raises(KeyboardInterrupt), cache.batch():
+            cache.set("k", 1)
+            raise KeyboardInterrupt
+        assert ResponseCache(path).get("k") == 1
+
     def test_bounded_size_evicts_oldest(self) -> None:
         clock = FakeClock()
         cache = ResponseCache(ttl_seconds=600, max_entries=2, clock=clock)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -214,7 +214,7 @@ class WeatherService:
     def current_weather_for_many(self, locations: Iterable[Location]) -> list[FetchResult]:
         """Current weather for several places; failures are returned, not raised."""
         results = []
-        with self._recording_batch():
+        with self._lookup_batch():
             for location in list(locations):
                 try:
                     results.append(FetchResult(location, weather=self.current_weather(location)))
@@ -228,7 +228,7 @@ class WeatherService:
         self, locations: Iterable[Location], days: int = MAX_FORECAST_DAYS
     ) -> list[FetchResult]:
         results = []
-        with self._recording_batch():
+        with self._lookup_batch():
             for location in list(locations):
                 try:
                     results.append(FetchResult(location, forecast=self.forecast(location, days)))
@@ -239,10 +239,13 @@ class WeatherService:
         return results
 
     @contextmanager
-    def _recording_batch(self) -> Iterator[None]:
-        """Save the history once for all the lookups inside, not once per lookup."""
+    def _lookup_batch(self) -> Iterator[None]:
+        """Save the history and the response cache once for all the lookups inside."""
+        cache_batch: AbstractContextManager[None] = (
+            self.cache.batch() if self.cache is not None else nullcontext()
+        )
         try:
-            with self.history.batch():
+            with cache_batch, self.history.batch():
                 yield
         except StorageError as exc:
             # Only the final save can raise it: _record handles the rest.

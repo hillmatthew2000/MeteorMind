@@ -142,6 +142,20 @@ class TestLookups:
             (p.city, "forecast") for p in places
         ]
 
+    def test_batch_writes_the_response_cache_once(
+        self, tmp_path: Path, client: WeatherAPIHandler, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        store = DataStore(tmp_path)
+        cache = ResponseCache(store.cache_file)
+        client.cache = cache
+        service = WeatherService(store, client, cache=cache)
+        writes = []
+        # _save runs with the cache's lock held, so this must not call len(cache).
+        monkeypatch.setattr(cache, "_save", lambda: writes.append(len(cache._entries)))
+        places = [Location("York", "GB", 54.0, -1.1), Location("Bath", "GB", 51.4, -2.4)]
+        service.forecast_for_many(places)
+        assert writes == [2]
+
     def test_batch_history_write_failure_does_not_hide_weather(
         self,
         service: WeatherService,

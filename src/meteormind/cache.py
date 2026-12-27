@@ -10,7 +10,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,8 @@ class ResponseCache:
         self._lock = threading.Lock()
         self._entries: dict[str, tuple[float, Any]] = {}
         self._loaded = path is None
+        self._batch_depth = 0
+        self._unsaved = False
 
     def _ensure_loaded(self) -> None:
         if self._loaded:
@@ -75,12 +78,34 @@ class ResponseCache:
             self._ensure_loaded()
             self._entries[key] = (self._clock(), payload)
             self._prune()
-            self._save()
+            if self._batch_depth:
+                self._unsaved = True
+            else:
+                self._save()
+
+    @contextmanager
+    def batch(self) -> Iterator[None]:
+        """Write the file once when the block ends instead of after every :meth:`set`.
+
+        Each write saves every entry, so many responses stored one after the
+        other would otherwise rewrite the file once per response.
+        """
+        with self._lock:
+            self._batch_depth += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._batch_depth -= 1
+                if self._unsaved and not self._batch_depth:
+                    self._unsaved = False
+                    self._save()
 
     def clear(self) -> None:
         with self._lock:
             self._entries.clear()
             self._loaded = True
+            self._unsaved = False
             if self.path is not None:
                 self.path.unlink(missing_ok=True)
 

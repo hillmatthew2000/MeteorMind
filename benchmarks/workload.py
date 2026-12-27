@@ -113,7 +113,8 @@ def client_lookups(home: Path) -> object:
     session.mount("https://", transport)
     store = DataStore(home)
     cache = ResponseCache(store.cache_file)
-    service = WeatherService(store, WeatherAPIHandler(API_KEY, session=session, cache=cache))
+    client = WeatherAPIHandler(API_KEY, session=session, cache=cache)
+    service = WeatherService(store, client, cache=cache)  # wired like WeatherService.create
     service.current_weather_for_many(service.favorites)
     service.forecast_for_many(service.favorites)
     return transport.count
