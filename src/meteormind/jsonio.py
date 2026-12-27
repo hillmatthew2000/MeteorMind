@@ -20,13 +20,16 @@ def atomic_write_json(path: Path, data: Any, *, private: bool = False) -> None:
     replaces the target. With ``private=True`` the file is made readable by
     the owner only (where the platform supports it). Raises ``OSError``.
     """
+    # json.dumps encodes in one call, which the C encoder handles even with
+    # ``indent``; json.dump falls back to the much slower pure-Python encoder.
+    # Encoding first also means unserialisable data never creates a file.
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump(data, handle, indent=2, ensure_ascii=False)
-            handle.write("\n")
+            handle.write(text)
         if private:
             os.chmod(tmp, 0o600)
         os.replace(tmp, path)

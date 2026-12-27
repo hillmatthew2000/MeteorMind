@@ -69,6 +69,24 @@ class TestJsonIO:
         assert read_json(path) == {"city": "São Paulo"}
         assert [p.name for p in path.parent.iterdir()] == ["data.json"]
 
+    def test_file_layout(self, tmp_path: Path) -> None:
+        # Pins the exact bytes written: two-space indent, UTF-8 rather than
+        # escapes, LF line endings on every platform and a final newline.
+        path = tmp_path / "data.json"
+        atomic_write_json(path, {"city": "São Paulo", "temps": [1.5, 2], "state": None})
+        expected = (
+            '{\n  "city": "São Paulo",\n  "temps": [\n    1.5,\n    2\n  ],\n  "state": null\n}\n'
+        )
+        assert path.read_bytes() == expected.encode()
+
+    def test_unserialisable_data_leaves_the_file_alone(self, tmp_path: Path) -> None:
+        path = tmp_path / "data.json"
+        atomic_write_json(path, {"v": 1})
+        with pytest.raises(TypeError):
+            atomic_write_json(path, {"v": object()})
+        assert read_json(path) == {"v": 1}
+        assert [p.name for p in tmp_path.iterdir()] == ["data.json"]
+
     def test_missing_and_empty_files(self, tmp_path: Path) -> None:
         assert read_json(tmp_path / "missing.json") is None
         (tmp_path / "empty.json").write_text("  \n", encoding="utf-8")
