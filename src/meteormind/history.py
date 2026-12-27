@@ -8,14 +8,18 @@ and the reports.
 from __future__ import annotations
 
 import json
+import logging
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
 from .models import Location, WeatherData, WeatherQuery
 from .storage import DataStore, StorageError
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -57,6 +61,8 @@ class HistoryManager:
         self.limit = limit
         self._clock = clock
         self.queries: list[WeatherQuery] = store.load_history(now=clock())[-limit:]
+        self._batch_depth = 0
+        self._unsaved = False
 
     def __len__(self) -> int:
         return len(self.queries)
@@ -67,12 +73,46 @@ class HistoryManager:
         weather_data: WeatherData | None = None,
         query_type: str = "current",
     ) -> WeatherQuery:
-        """Record a query and save the history. Raises :class:`StorageError`."""
+        """Record a query and save the history. Raises :class:`StorageError`.
+
+        Inside :meth:`batch` the history is saved when the batch ends instead.
+        """
         query = WeatherQuery(location, self._clock(), weather_data, query_type)
         self.queries.append(query)
         del self.queries[: -self.limit]
-        self.store.save_history(self.queries)
+        if self._batch_depth:
+            self._unsaved = True
+        else:
+            self.store.save_history(self.queries)
         return query
+
+    @contextmanager
+    def batch(self) -> Iterator[None]:
+        """Save the queries added inside the block with one write when it ends.
+
+        Every save rewrites the whole file, so a lookup across many places
+        would otherwise rewrite it once per place. The queries are saved even
+        when the block raises; a :class:`StorageError` from that save is then
+        logged instead of replacing the original exception. On a normal exit
+        it is raised.
+        """
+        self._batch_depth += 1
+        try:
+            yield
+        except BaseException:
+            self._batch_depth -= 1
+            try:
+                self._save_if_unsaved()
+            except StorageError as exc:
+                logger.warning("Could not save the query history: %s", exc)
+            raise
+        self._batch_depth -= 1
+        self._save_if_unsaved()
+
+    def _save_if_unsaved(self) -> None:
+        if self._unsaved and not self._batch_depth:
+            self._unsaved = False
+            self.store.save_history(self.queries)
 
     def set_limit(self, limit: int) -> None:
         self.limit = limit

@@ -254,6 +254,55 @@ class TestHistoryManager:
         reloaded = HistoryManager(store, limit=3, clock=FakeClock())
         assert [q.location.city for q in reloaded.get_recent_queries(2)] == ["Hull", "Ely"]
 
+    def test_batch_saves_once_when_it_ends(
+        self, history: HistoryManager, store: DataStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        saves: list[list[str]] = []
+        save = store.save_history
+
+        def counting_save(queries: list[WeatherQuery]) -> None:
+            saves.append([q.location.city for q in queries])
+            save(queries)
+
+        monkeypatch.setattr(store, "save_history", counting_save)
+        with history.batch():
+            with history.batch():  # nested batches save with the outermost
+                history.add_query(make_location("York"))
+            history.add_query(make_location("Bath"))
+            assert saves == []
+        assert saves == [["York", "Bath"]]
+        assert [q.location.city for q in store.load_history(now=NOW)] == ["York", "Bath"]
+        with history.batch():
+            pass
+        assert len(saves) == 1  # nothing new, nothing written
+        history.add_query(make_location("Ely"))
+        assert len(saves) == 2  # outside a batch every query is saved at once
+
+    def test_batch_saves_when_interrupted(self, history: HistoryManager, store: DataStore) -> None:
+        with pytest.raises(KeyboardInterrupt), history.batch():
+            history.add_query(make_location("York"))
+            raise KeyboardInterrupt
+        assert [q.location.city for q in store.load_history(now=NOW)] == ["York"]
+
+    def test_batch_save_failure(
+        self,
+        history: HistoryManager,
+        store: DataStore,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        def fail(_queries: object) -> None:
+            raise StorageError("disk full")
+
+        monkeypatch.setattr(store, "save_history", fail)
+        with pytest.raises(StorageError), history.batch():
+            history.add_query(make_location("York"))
+        # While another exception propagates, the failed save is only logged.
+        with pytest.raises(KeyboardInterrupt), history.batch():
+            history.add_query(make_location("Bath"))
+            raise KeyboardInterrupt
+        assert "disk full" in caplog.text
+
     def test_search_and_observations(self, history: HistoryManager) -> None:
         paris = Location("Paris", "FR", 48.9, 2.3, state="Ile-de-France")
         history.add_query(paris, make_weather(city="Paris", country="FR"))

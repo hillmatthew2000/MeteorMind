@@ -8,7 +8,8 @@ interfaces only deal with input and presentation.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -213,27 +214,39 @@ class WeatherService:
     def current_weather_for_many(self, locations: Iterable[Location]) -> list[FetchResult]:
         """Current weather for several places; failures are returned, not raised."""
         results = []
-        for location in list(locations):
-            try:
-                results.append(FetchResult(location, weather=self.current_weather(location)))
-            except APIError as exc:
-                if isinstance(exc, MissingAPIKeyError):
-                    raise
-                results.append(FetchResult(location, error=exc))
+        with self._recording_batch():
+            for location in list(locations):
+                try:
+                    results.append(FetchResult(location, weather=self.current_weather(location)))
+                except APIError as exc:
+                    if isinstance(exc, MissingAPIKeyError):
+                        raise
+                    results.append(FetchResult(location, error=exc))
         return results
 
     def forecast_for_many(
         self, locations: Iterable[Location], days: int = MAX_FORECAST_DAYS
     ) -> list[FetchResult]:
         results = []
-        for location in list(locations):
-            try:
-                results.append(FetchResult(location, forecast=self.forecast(location, days)))
-            except APIError as exc:
-                if isinstance(exc, MissingAPIKeyError):
-                    raise
-                results.append(FetchResult(location, error=exc))
+        with self._recording_batch():
+            for location in list(locations):
+                try:
+                    results.append(FetchResult(location, forecast=self.forecast(location, days)))
+                except APIError as exc:
+                    if isinstance(exc, MissingAPIKeyError):
+                        raise
+                    results.append(FetchResult(location, error=exc))
         return results
+
+    @contextmanager
+    def _recording_batch(self) -> Iterator[None]:
+        """Save the history once for all the lookups inside, not once per lookup."""
+        try:
+            with self.history.batch():
+                yield
+        except StorageError as exc:
+            # Only the final save can raise it: _record handles the rest.
+            logger.warning("Could not save the query history: %s", exc)
 
     def _record(self, location: Location, weather: WeatherData | None, kind: str) -> None:
         """Add a query to the history; a full disk should not hide the weather."""

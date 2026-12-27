@@ -11,7 +11,7 @@ from meteormind.api import (
 )
 from meteormind.cache import ResponseCache
 from meteormind.demo import DemoWeatherClient
-from meteormind.models import ForecastData, Location, WeatherData
+from meteormind.models import ForecastData, Location, WeatherData, WeatherQuery
 from meteormind.preferences import Preferences
 from meteormind.service import InputError, WeatherService, parse_place
 from meteormind.storage import DataStore, StorageError
@@ -121,6 +121,40 @@ class TestLookups:
         forecasts = service.forecast_for_many(places, 3)
         assert forecasts[0].forecast is not None and len(forecasts[0].forecast) == 3
         assert forecasts[1].error is not None
+
+    def test_batch_saves_the_history_once(
+        self, service: WeatherService, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        saves = []
+        save = service.store.save_history
+
+        def counting_save(queries: list[WeatherQuery]) -> None:
+            saves.append(len(queries))
+            save(queries)
+
+        monkeypatch.setattr(service.store, "save_history", counting_save)
+        places = list(service.favorites)
+        service.current_weather_for_many(places)
+        service.forecast_for_many(places, 2)
+        assert saves == [len(places), 2 * len(places)]
+        recorded = [(q.location.city, q.query_type) for q in service.store.load_history()]
+        assert recorded == [(p.city, "current") for p in places] + [
+            (p.city, "forecast") for p in places
+        ]
+
+    def test_batch_history_write_failure_does_not_hide_weather(
+        self,
+        service: WeatherService,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        def fail(*args: object) -> None:
+            raise StorageError("disk full")
+
+        monkeypatch.setattr(service.store, "save_history", fail)
+        results = service.current_weather_for_many(service.favorites)
+        assert all(r.weather is not None for r in results)
+        assert "disk full" in caplog.text
 
     def test_no_provider(self, tmp_path: Path) -> None:
         service = WeatherService(DataStore(tmp_path), None)
